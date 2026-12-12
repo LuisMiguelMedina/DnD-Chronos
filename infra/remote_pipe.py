@@ -36,13 +36,19 @@ def load_env() -> None:
     _load_dotenv(root.parent / ".env")
 
 
-def ssh_config() -> dict[str, str | int]:
+def ssh_config() -> dict[str, str | int | bool]:
     load_env()
     host = os.environ.get("NOUS_SSH_HOST", "").strip()
     user = os.environ.get("NOUS_SSH_USER", "").strip()
     port = int(os.environ.get("NOUS_SSH_PORT", "20322"))
     timeout = int(os.environ.get("NOUS_SSH_CONNECT_TIMEOUT", "20"))
     identity = os.environ.get("NOUS_SSH_IDENTITY_FILE", "").strip()
+    # Playit.gg rechaza IPv6 al proxy web con HTTP 400; forzar IPv4 por defecto.
+    force_ipv4 = os.environ.get("NOUS_SSH_FORCE_IPV4", "1").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+    }
     if not host or not user:
         raise SystemExit(
             "Faltan NOUS_SSH_HOST / NOUS_SSH_USER. Copia infra/.env.example a infra/.env"
@@ -52,7 +58,8 @@ def ssh_config() -> dict[str, str | int]:
         "user": user,
         "port": port,
         "timeout": timeout,
-        "identity": identity,
+        "identity": str(Path(identity).expanduser()) if identity else "",
+        "force_ipv4": force_ipv4,
     }
 
 
@@ -61,18 +68,22 @@ def encode_powershell(script: str) -> str:
     return base64.b64encode(script.encode("utf-16-le")).decode("ascii")
 
 
-def build_ssh_argv(cfg: dict[str, str | int], remote_command: str) -> list[str]:
-    argv = [
-        "ssh",
-        "-p",
-        str(cfg["port"]),
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        f"ConnectTimeout={cfg['timeout']}",
-        "-o",
-        "StrictHostKeyChecking=accept-new",
-    ]
+def build_ssh_argv(cfg: dict[str, str | int | bool], remote_command: str) -> list[str]:
+    argv = ["ssh"]
+    if cfg.get("force_ipv4", True):
+        argv.append("-4")
+    argv.extend(
+        [
+            "-p",
+            str(cfg["port"]),
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            f"ConnectTimeout={cfg['timeout']}",
+            "-o",
+            "StrictHostKeyChecking=accept-new",
+        ]
+    )
     identity = str(cfg.get("identity") or "").strip()
     if identity:
         argv.extend(["-i", identity])
@@ -84,15 +95,15 @@ def build_ssh_argv(cfg: dict[str, str | int], remote_command: str) -> list[str]:
 def run_powershell(
     script: str,
     *,
-    encoded: bool = False,
+    encoded: bool = True,
     check: bool = False,
     timeout: int | None = 120,
 ) -> subprocess.CompletedProcess[str]:
     """Lanza el script en PowerShell remoto.
 
-    Por defecto manda el script por stdin a `powershell -NoProfile -NonInteractive -Command -`
-    para no pelear con el escape de comillas de Windows.
-    Con encoded=True usa -EncodedCommand (UTF-16LE Base64).
+    Por defecto usa -EncodedCommand (UTF-16LE Base64): en OpenSSH→Windows el
+    stdin a `powershell -Command -` suele llegar vacío.
+    Con encoded=False intenta stdin.
     """
     cfg = ssh_config()
     if encoded:
@@ -134,9 +145,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Leer el script desde stdin",
     )
     parser.add_argument(
+        "--stdin-mode",
+        action="store_true",
+        help="Usar stdin a powershell -Command - (por defecto: -EncodedCommand)",
+    )
+    # Compat: --encoded sigue existiendo pero ya es el default.
+    parser.add_argument(
         "--encoded",
         action="store_true",
-        help="Usar -EncodedCommand en lugar de stdin",
+        default=True,
+        help=argparse.SUPPRESS,
     )
     parser.add_argument(
         "--print-argv",
@@ -152,9 +170,10 @@ def main(argv: list[str] | None = None) -> int:
     else:
         parser.error("pasa un script o usa --stdin")
 
+    use_encoded = not args.stdin_mode
     if args.print_argv:
         cfg = ssh_config()
-        if args.encoded:
+        if use_encoded:
             remote = (
                 "powershell -NoProfile -NonInteractive -EncodedCommand "
                 + encode_powershell(script)
@@ -164,11 +183,16 @@ def main(argv: list[str] | None = None) -> int:
         print(" ".join(build_ssh_argv(cfg, remote)))
         return 0
 
-    result = run_powershell(script, encoded=args.encoded)
+    result = run_powershell(script, encoded=use_encoded)
     if result.stdout:
         sys.stdout.write(result.stdout)
     if result.stderr:
-        sys.stderr.write(result.stderr)
+        # CLIXML de progreso de PowerShell no es un error útil.
+        noise = result.stderr
+        if "#< CLIXML" in noise:
+            noise = noise.split("#< CLIXML", 1)[0].strip()
+        if noise:
+            sys.stderr.write(noise + ("\n" if not noise.endswith("\n") else ""))
     return result.returncode
 
 

@@ -77,5 +77,6 @@ PowerShell ad-hoc:
 python -m infra.remote_pipe "Get-Date"
 ```
 
-Requisitos: `ssh` en PATH, autenticación por clave (`NOUS_SSH_IDENTITY_FILE` o
-`~/.ssh`), y el agente Playit del host levantado.
+Requisitos: `ssh` en PATH, autenticación por clave (`NOUS_SSH_IDENTITY_FILE`),
+agente Playit levantado, y **IPv4** (`ssh -4`; el toolkit lo fuerza solo). Sin
+`-4`, Playit suele devolver `HTTP 400`.

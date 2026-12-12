@@ -24,13 +24,28 @@ def test_build_ssh_argv_with_identity():
         "port": 20322,
         "timeout": 15,
         "identity": "/tmp/id_ed25519",
+        "force_ipv4": True,
     }
     argv = remote_pipe.build_ssh_argv(cfg, "powershell -NoProfile -Command -")
-    assert argv[:3] == ["ssh", "-p", "20322"]
+    assert argv[:4] == ["ssh", "-4", "-p", "20322"]
     assert "-i" in argv
     assert argv[argv.index("-i") + 1] == "/tmp/id_ed25519"
     assert argv[-2] == "nous-brain-cell@example.tun.ply.gg"
     assert argv[-1] == "powershell -NoProfile -Command -"
+
+
+def test_build_ssh_argv_can_disable_ipv4():
+    cfg = {
+        "host": "example.tun.ply.gg",
+        "user": "u",
+        "port": 22,
+        "timeout": 10,
+        "identity": "",
+        "force_ipv4": False,
+    }
+    argv = remote_pipe.build_ssh_argv(cfg, "echo hi")
+    assert argv[0] == "ssh"
+    assert "-4" not in argv
 
 
 def test_ssh_config_requires_host_user(monkeypatch):
@@ -59,5 +74,5 @@ def test_main_print_argv(monkeypatch, capsys):
         code = remote_pipe.main(["--print-argv", "Get-Date"])
     assert code == 0
     out = capsys.readouterr().out
-    assert "ssh -p" in out
+    assert "ssh -4 -p" in out
     assert "u@h.example" in out

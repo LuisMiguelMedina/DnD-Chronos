@@ -8,11 +8,14 @@ con el escape de comillas de PowerShell.
 ```bash
 cp infra/.env.example infra/.env
 # edita NOUS_SSH_HOST, NOUS_SSH_USER, NOUS_SSH_PORT
-# opcional: NOUS_SSH_IDENTITY_FILE=/ruta/a/clave
+# NOUS_SSH_IDENTITY_FILE=~/.ssh/nous_key   # chmod 600
 ```
 
-Autenticación: clave SSH en el agente o en `NOUS_SSH_IDENTITY_FILE`. Password
-interactivo no está soportado (`BatchMode=yes`).
+Autenticación: clave SSH en `NOUS_SSH_IDENTITY_FILE` (o el agent por defecto).
+Password interactivo no está soportado (`BatchMode=yes`).
+
+**Playit.gg:** el toolkit fuerza `ssh -4` (IPv4). Sin eso el proxy web de Playit
+responde `HTTP 400 Bad Request` por IPv6.
 
 ## Comandos
 

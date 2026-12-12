@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 
 from infra.remote_pipe import run_powershell
@@ -22,14 +23,27 @@ FOUNDRY_PORT = 30000
 AUTOSTART_TASK = "Foundry Virtual Tabletop AutoStart"
 GUARD_LOG = rf"{FOUNDRY_USER_DATA}\Logs\foundry-guard.log"
 
-
+# En este host Foundry v14 corre como node.exe escuchando en 30000 (no el .exe Electron).
 STATUS_SCRIPT = rf"""
 $ErrorActionPreference = 'Continue'
 $port = {FOUNDRY_PORT}
 $listen = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
   Select-Object -First 1 LocalAddress, LocalPort, OwningProcess
-$procs = Get-CimInstance Win32_Process -Filter "Name = 'Foundry Virtual Tabletop.exe'" -ErrorAction SilentlyContinue |
-  Select-Object ProcessId, WorkingSetSize, CommandLine
+$ownerId = if ($listen) {{ [int]$listen.OwningProcess }} else {{ 0 }}
+$owner = $null
+if ($ownerId -gt 0) {{
+  $owner = Get-CimInstance Win32_Process -Filter "ProcessId = $ownerId" -ErrorAction SilentlyContinue |
+    Select-Object ProcessId, Name, ExecutablePath, CommandLine, WorkingSetSize
+}}
+$procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+  Where-Object {{
+    $_.Name -match 'Foundry|node|electron' -and
+    $_.CommandLine -match 'Foundry|foundryvtt|FoundryVTT'
+  }} |
+  Select-Object ProcessId, Name, WorkingSetSize, CommandLine)
+if ($owner -and -not ($procs | Where-Object {{ $_.ProcessId -eq $owner.ProcessId }})) {{
+  $procs = @($owner) + $procs
+}}
 $playit = Get-Process -Name playit* -ErrorAction SilentlyContinue |
   Select-Object -First 3 Id, ProcessName, WorkingSet
 $tasks = @(
@@ -75,7 +89,20 @@ $diskTotalGB = [math]::Round($disk.Size / 1GB, 2)
 RESTART_SCRIPT = rf"""
 $ErrorActionPreference = 'Stop'
 $lock = '{FOUNDRY_USER_DATA}\Config\options.json.lock'
-Get-Process -Name 'Foundry Virtual Tabletop' -ErrorAction SilentlyContinue | Stop-Process -Force
+$port = {FOUNDRY_PORT}
+$pids = @()
+Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
+  ForEach-Object {{ $pids += $_.OwningProcess }}
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+  Where-Object {{
+    $_.Name -match 'Foundry|node|electron' -and
+    $_.CommandLine -match 'Foundry|foundryvtt|FoundryVTT'
+  }} |
+  ForEach-Object {{ $pids += $_.ProcessId }}
+$pids = $pids | Select-Object -Unique
+foreach ($procId in $pids) {{
+  Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
+}}
 Start-Sleep -Seconds 3
 if (Test-Path $lock) {{
   Remove-Item -LiteralPath $lock -Recurse -Force -ErrorAction SilentlyContinue
@@ -83,58 +110,90 @@ if (Test-Path $lock) {{
 Start-ScheduledTask -TaskName '{AUTOSTART_TASK}'
 Start-Sleep -Seconds 8
 $listening = $false
+$ownerId = 0
 for ($i = 0; $i -lt 15; $i++) {{
-  $c = Get-NetTCPConnection -LocalPort {FOUNDRY_PORT} -State Listen -ErrorAction SilentlyContinue
-  if ($c) {{ $listening = $true; break }}
+  $c = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if ($c) {{
+    $listening = $true
+    $ownerId = [int]$c.OwningProcess
+    break
+  }}
   Start-Sleep -Seconds 2
 }}
 [pscustomobject]@{{
   restarted = $true
+  stoppedPids = @($pids)
   portListening = $listening
+  owningProcess = $ownerId
   timestamp = (Get-Date).ToString('o')
 }} | ConvertTo-Json -Compress
 """
 
 
 def _run(script: str) -> tuple[int, str, str]:
-    result = run_powershell(script, timeout=180)
+    # En este host OpenSSH+Windows, stdin a `powershell -Command -` llega vacío;
+    # -EncodedCommand es el camino fiable.
+    result = run_powershell(script, encoded=True, timeout=180)
     return result.returncode, result.stdout or "", result.stderr or ""
+
+
+def _parse_json_blob(out: str) -> dict:
+    for line in reversed(out.splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        return json.loads(line)
+    raise json.JSONDecodeError("no json object in output", out, 0)
+
+
+def _print_remote_noise(err: str) -> None:
+    """Omite el CLIXML de progreso de PowerShell; deja errores reales."""
+    if not err:
+        return
+    cleaned = re.sub(r"#< CLIXML[\s\S]*$", "", err).strip()
+    if cleaned:
+        sys.stderr.write(cleaned + "\n")
 
 
 def cmd_status(_: argparse.Namespace) -> int:
     code, out, err = _run(STATUS_SCRIPT)
     if out.strip():
         try:
-            data = json.loads(out.strip().splitlines()[-1])
+            data = _parse_json_blob(out)
             print(json.dumps(data, indent=2, ensure_ascii=False))
         except json.JSONDecodeError:
             sys.stdout.write(out)
-    if err:
-        sys.stderr.write(err)
+    _print_remote_noise(err)
     return code
 
 
 def cmd_health(_: argparse.Namespace) -> int:
     code, out, err = _run(STATUS_SCRIPT)
-    if err and not out:
-        sys.stderr.write(err)
+    if not out.strip():
+        _print_remote_noise(err)
+        sys.stderr.write("Sin salida remota de status.\n")
         return code or 1
     try:
-        data = json.loads(out.strip().splitlines()[-1])
-    except (json.JSONDecodeError, IndexError):
+        data = _parse_json_blob(out)
+    except json.JSONDecodeError:
         sys.stderr.write("No se pudo parsear el estado remoto.\n")
-        sys.stderr.write(out)
+        sys.stdout.write(out)
         return 1
 
     listening = bool(data.get("portListen"))
     procs = data.get("foundryProcesses") or []
     lock = bool(data.get("optionsLockPresent"))
-    ok = listening and len(procs) >= 1 and not lock
+    # El lock existe mientras Foundry corre (proper-lockfile). Solo es malo si el
+    # puerto está caído y el lock quedó huérfano.
+    stale_lock = lock and not listening
+    ok = listening and not stale_lock
     report = {
         "healthy": ok,
         "portListening": listening,
         "processCount": len(procs),
         "optionsLockPresent": lock,
+        "staleLock": stale_lock,
         "timestamp": data.get("timestamp"),
     }
     print(json.dumps(report, indent=2, ensure_ascii=False))
@@ -145,12 +204,11 @@ def cmd_restart(_: argparse.Namespace) -> int:
     code, out, err = _run(RESTART_SCRIPT)
     if out.strip():
         try:
-            data = json.loads(out.strip().splitlines()[-1])
+            data = _parse_json_blob(out)
             print(json.dumps(data, indent=2, ensure_ascii=False))
         except json.JSONDecodeError:
             sys.stdout.write(out)
-    if err:
-        sys.stderr.write(err)
+    _print_remote_noise(err)
     return code
 
 
@@ -167,8 +225,7 @@ Get-Content -LiteralPath $path -Tail {lines}
     code, out, err = _run(script)
     if out:
         sys.stdout.write(out)
-    if err:
-        sys.stderr.write(err)
+    _print_remote_noise(err)
     return code
 
 
@@ -176,12 +233,11 @@ def cmd_resources(_: argparse.Namespace) -> int:
     code, out, err = _run(RESOURCES_SCRIPT)
     if out.strip():
         try:
-            data = json.loads(out.strip().splitlines()[-1])
+            data = _parse_json_blob(out)
             print(json.dumps(data, indent=2, ensure_ascii=False))
         except json.JSONDecodeError:
             sys.stdout.write(out)
-    if err:
-        sys.stderr.write(err)
+    _print_remote_noise(err)
     return code
 
 
