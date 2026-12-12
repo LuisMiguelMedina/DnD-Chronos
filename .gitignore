@@ -1,0 +1,24 @@
+# Local env / secrets
+.env
+infra/.env
+*.pem
+id_rsa
+id_ed25519
+id_ed25519.pub
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+*.egg-info/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
