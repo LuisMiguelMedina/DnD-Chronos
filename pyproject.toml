@@ -1,0 +1,9 @@
+[project]
+name = "dnd-chronos"
+version = "0.1.0"
+description = "Foundry ops toolkit and DungeonChronicler workspace"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
