@@ -13,7 +13,7 @@ vive en otro proceso; este documento cubre solo la resiliencia y el acceso remot
 | Pieza | Detalle |
 | --- | --- |
 | OS | Windows 10/11 Pro 64-bit |
-| Foundry | v14.365.0 (Node 24 / Electron 41), puerto TCP **30000** |
+| Foundry | v14.365.0 headless (`node.exe` → `main.mjs`), puerto TCP **30000** |
 | Install | `C:\Program Files\Foundry Virtual Tabletop\` |
 | User data | `C:\Users\Nous-Brain-Cell\AppData\Local\FoundryVTT\` |
 | Túnel | Playit.gg agent (también expone SSH) |
