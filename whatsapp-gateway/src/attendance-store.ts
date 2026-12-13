@@ -40,6 +40,7 @@ export interface DispatchLogEntry {
   followupAtIso?: string;
   followupMentionedJids?: string[];
   minConfirmedPlayers?: number;
+  hoursBeforeCancel?: number;
   cancelAtMs?: number;
   cancelCheckDone?: boolean;
   cancelOutcome?: "CANCELLED" | "CONFIRMED";

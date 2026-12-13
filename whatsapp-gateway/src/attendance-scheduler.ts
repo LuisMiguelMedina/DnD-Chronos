@@ -446,7 +446,7 @@ export async function runAttendanceJob(
               followupAtMs = startTimeSec * 1000 - campaign.hoursBeforeFollowup * 3_600_000;
             }
             if (campaign.minConfirmedPlayers != null) {
-              const hoursBeforeCancel = campaign.hoursBeforeCancel ?? 1;
+              const hoursBeforeCancel = campaign.hoursBeforeCancel ?? 2;
               cancelAtMs = startTimeSec * 1000 - hoursBeforeCancel * 3_600_000;
             }
           } else {
@@ -465,10 +465,15 @@ export async function runAttendanceJob(
                 tz,
                 campaign.durationMinutes ?? 180,
               );
-              const hoursBeforeCancel = campaign.hoursBeforeCancel ?? 1;
+              const hoursBeforeCancel = campaign.hoursBeforeCancel ?? 2;
               cancelAtMs = startTimeSec * 1000 - hoursBeforeCancel * 3_600_000;
             }
           }
+
+          const hoursBeforeCancelStored =
+            campaign.minConfirmedPlayers != null
+              ? (campaign.hoursBeforeCancel ?? 2)
+              : undefined;
 
           const entry: DispatchLogEntry = params.store.recordOutcome({
             campaignId: campaign.id,
@@ -491,6 +496,7 @@ export async function runAttendanceJob(
             ...(cancelAtMs != null && campaign.minConfirmedPlayers != null
               ? {
                   minConfirmedPlayers: campaign.minConfirmedPlayers,
+                  hoursBeforeCancel: hoursBeforeCancelStored,
                   cancelAtMs,
                   cancelCheckDone: false,
                 }
@@ -676,6 +682,24 @@ export function computePollFollowupPlan(params: {
 /**
  * Revisa encuestas enviadas cuyo plazo de seguimiento (+6h) ya venció.
  */
+export function buildFollowupReminderText(
+  eventTitle: string,
+  messageType: "event" | "poll" | undefined,
+  mentionTags: string,
+): string {
+  const tags = mentionTags.trim();
+  if (messageType === "event") {
+    return `⏰ Recordatorio de *${eventTitle}*: faltan por confirmar su asistencia en el evento ${tags}`.trimEnd();
+  }
+  return `⏰ Recordatorio de *${eventTitle}*: faltan por responder la encuesta ${tags}`.trimEnd();
+}
+
+export function buildSessionConfirmedText(hoursBeforeStart: number): string {
+  const h = Math.max(1, Math.round(hoursBeforeStart));
+  const label = h === 1 ? "1 hora" : `${h} horas`;
+  return `✅ Si tenemos gente, dentro de ${label} vamos a iniciar, estemos listos.`;
+}
+
 export function listHumanParticipantMentionJids(
   participants: GroupParticipantInfo[],
   botJids: string[] = [],
@@ -779,10 +803,7 @@ export async function runAttendanceFollowups(params: {
         const tags = plan.nonResponders
           .map((j) => `@${j.split("@")[0].split(":")[0]}`)
           .join(" ");
-        const text =
-          entry.messageType === "event"
-            ? `⏰ Recordatorio de *${entry.eventTitle}*: faltan por confirmar su asistencia en el evento para saber si habrá sesión hoy ${tags}`
-            : `⏰ Recordatorio de *${entry.eventTitle}*: faltan por responder la encuesta para saber si habrá sesión hoy ${tags}`;
+        const text = buildFollowupReminderText(entry.eventTitle, entry.messageType, tags);
         await params.adapter.sendMentionMessage(entry.groupJid, text, plan.nonResponders);
         params.store.markFollowup(entry.eventId, entry.dateIso, {
           followupDone: true,
@@ -816,7 +837,7 @@ export async function runAttendanceFollowups(params: {
 }
 
 /**
- * Verifica 1 hora antes de la sesión si hay suficientes jugadores confirmados ("Asistiré").
+ * Verifica N horas antes de la sesión (hoursBeforeCancel) si hay suficientes confirmados.
  * Si hay menos del mínimo configurado para la campaña, anuncia la cancelación en el grupo.
  */
 export async function runAttendanceCancelChecks(params: {
@@ -868,7 +889,7 @@ export async function runAttendanceCancelChecks(params: {
           `[Asistencia][${entry.campaignId}] Sesión cancelada (${plan.yesCount}/${entry.minConfirmedPlayers}) para ${entry.eventTitle} (${entry.dateIso}).`,
         );
       } else {
-        const text = `✅ Si tenemos gente, dentro de 1 hora vamos a iniciar, estemos listos.`;
+        const text = buildSessionConfirmedText(entry.hoursBeforeCancel ?? 2);
         await params.adapter.sendMentionMessage(entry.groupJid, text, []);
         params.store.markCancelCheck(entry.eventId, entry.dateIso, {
           cancelCheckDone: true,

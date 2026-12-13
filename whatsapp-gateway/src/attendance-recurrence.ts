@@ -28,8 +28,8 @@ export interface CampaignPollConfig {
   groupJid: string;
   sendTime: string; // HH:mm en America/Mexico_City (ej. "12:00") — legacy
   hoursBeforeStart?: number; // ej. 8 -> enviar 8 horas antes del inicio del evento (dinámico)
-  hoursBeforeFollowup?: number; // ej. 3 -> seguimiento @ 3 horas antes del inicio (dinámico)
-  hoursBeforeCancel?: number; // ej. 1 -> verificar cancelación 1 hora antes del inicio
+  hoursBeforeFollowup?: number; // ej. 5 -> recordatorio con @ 5 horas antes del inicio
+  hoursBeforeCancel?: number; // ej. 2 -> aviso final (sí/no hay sesión) 2 horas antes del inicio
   minConfirmedPlayers?: number; // mínimo de confirmados ("Asistiré") o se cancela la sesión
   followupAfterHours?: number;
   followupTime?: string; // HH:mm en America/Mexico_City (ej. "19:00") — legacy

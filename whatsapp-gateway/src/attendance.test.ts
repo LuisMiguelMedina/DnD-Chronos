@@ -503,7 +503,7 @@ describe("Criterios de aceptación del job: saltos, envío, idempotencia, cambio
             dmSessionPreemptFollowup: true,
             messageType: "poll",
             minConfirmedPlayers: 3,
-            hoursBeforeFollowup: 3,
+            hoursBeforeFollowup: 5,
             followupTime: "19:00",
           },
         ],
@@ -541,7 +541,7 @@ describe("Criterios de aceptación del job: saltos, envío, idempotencia, cambio
     }
   });
 
-  it("Evento dinámico (8h antes) + seguimiento @ 3h antes según RSVP", async () => {
+  it("Evento dinámico (8h antes) + seguimiento @ 5h antes según RSVP", async () => {
     const tempDir = mkdtempSync(join(tmpdir(), "wa-att-evt-"));
     try {
       const store = new AttendanceDispatchStore(join(tempDir, "dispatches.json"));
@@ -594,7 +594,7 @@ describe("Criterios de aceptación del job: saltos, envío, idempotencia, cambio
             eventIds: ["evt_dd_test"],
             messageType: "event",
             hoursBeforeStart: 8,
-            hoursBeforeFollowup: 3,
+            hoursBeforeFollowup: 5,
           },
         ],
         store,
@@ -607,22 +607,22 @@ describe("Criterios de aceptación del job: saltos, envío, idempotencia, cambio
       assert.equal(eventsSent[0].name, "Darkest Dungeon");
       const entry = store.getEntry("evt_dd_test", "2026-12-10")!;
       assert.equal(entry.messageType, "event");
-      assert.equal(entry.followupAtMs, eventsSent[0].startTimeSec * 1000 - 3 * 3_600_000);
+      assert.equal(entry.followupAtMs, eventsSent[0].startTimeSec * 1000 - 5 * 3_600_000);
 
       // 1111 confirma asistencia ("GOING")
       store.recordPollVote("evt_msg_1", "5211111111111@s.whatsapp.net", ["GOING"]);
 
-      // 16:59 America/Mexico_City (3h 01m antes de 20:00) -> aún no manda
-      const before3hMs = entry.followupAtMs! - 60_000;
+      // 14:59 America/Mexico_City (5h 01m antes de 20:00) -> aún no manda
+      const before5hMs = entry.followupAtMs! - 60_000;
       await runAttendanceFollowups({
         store,
         adapter,
-        nowMs: before3hMs,
+        nowMs: before5hMs,
         logger: { info: () => {}, error: () => {} },
       });
       assert.equal(mentionsSent.length, 0);
 
-      // 17:00 America/Mexico_City (exactamente 3h antes de 20:00) -> manda @ solo a 2222
+      // 15:00 America/Mexico_City (exactamente 5h antes de 20:00) -> manda @ solo a 2222
       await runAttendanceFollowups({
         store,
         adapter,
@@ -632,12 +632,13 @@ describe("Criterios de aceptación del job: saltos, envío, idempotencia, cambio
       assert.equal(mentionsSent.length, 1);
       assert.deepEqual(mentionsSent[0].mentions, ["5212222222222@s.whatsapp.net"]);
       assert.match(mentionsSent[0].text, /confirmar su asistencia en el evento/);
+      assert.doesNotMatch(mentionsSent[0].text, /habrá sesión|habra sesion/i);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
 
-  it("Cancelación automática 1h antes: Darkest Dungeon (<3) y BTTF2 (<4) cancelan; sin mínimo no cancela", async () => {
+  it("Cancelación automática 2h antes: Darkest Dungeon (<3) y BTTF2 (<3) cancelan; sin mínimo no cancela", async () => {
     const tempDir = mkdtempSync(join(tmpdir(), "wa-att-cancel-"));
     try {
       const store = new AttendanceDispatchStore(join(tempDir, "dispatches.json"));
@@ -698,8 +699,8 @@ describe("Criterios de aceptación del job: saltos, envío, idempotencia, cambio
             groupJid: "dd@g.us",
             messageType: "event",
             hoursBeforeStart: 8,
-            hoursBeforeFollowup: 3,
-            hoursBeforeCancel: 1,
+            hoursBeforeFollowup: 5,
+            hoursBeforeCancel: 2,
             minConfirmedPlayers: 3,
           },
           {
@@ -710,9 +711,9 @@ describe("Criterios de aceptación del job: saltos, envío, idempotencia, cambio
             groupJid: "bttf@g.us",
             messageType: "event",
             hoursBeforeStart: 8,
-            hoursBeforeFollowup: 3,
-            hoursBeforeCancel: 1,
-            minConfirmedPlayers: 4,
+            hoursBeforeFollowup: 5,
+            hoursBeforeCancel: 2,
+            minConfirmedPlayers: 3,
           },
         ],
         store,
@@ -725,13 +726,12 @@ describe("Criterios de aceptación del job: saltos, envío, idempotencia, cambio
       store.recordPollVote("evt_dd@g.us", "5211111111111@s.whatsapp.net", ["GOING"]);
       store.recordPollVote("evt_dd@g.us", "5212222222222@s.whatsapp.net", ["GOING"]);
 
-      // BTTF2: 3 confirmados (< 4) -> debe cancelar
+      // BTTF2: 2 confirmados (< 3) -> debe cancelar
       store.recordPollVote("evt_bttf@g.us", "5211111111111@s.whatsapp.net", ["GOING"]);
       store.recordPollVote("evt_bttf@g.us", "5212222222222@s.whatsapp.net", ["GOING"]);
-      store.recordPollVote("evt_bttf@g.us", "5213333333333@s.whatsapp.net", ["GOING"]);
 
       const ddEntry = store.getEntry("evt_dd_c", "2026-12-10")!;
-      // 1h 01m antes -> aún no cancela
+      // 2h 01m antes -> aún no cancela
       await runAttendanceCancelChecks({
         store,
         adapter,
@@ -740,7 +740,7 @@ describe("Criterios de aceptación del job: saltos, envío, idempotencia, cambio
       });
       assert.equal(messagesSent.length, 0);
 
-      // Exactamente 1h antes -> cancela DD (2/3) y BTTF2 (3/4) sin exponer conteos
+      // Exactamente 2h antes -> cancela DD y BTTF2 por debajo del mínimo
       await runAttendanceCancelChecks({
         store,
         adapter,
@@ -759,7 +759,7 @@ describe("Criterios de aceptación del job: saltos, envío, idempotencia, cambio
       assert.equal(store.getEntry("evt_dd_c", "2026-12-10")!.cancelOutcome, "CANCELLED");
       assert.equal(store.getEntry("evt_bttf_c", "2026-12-10")!.cancelOutcome, "CANCELLED");
 
-      // Caso confirmado: 3/3 en DD -> avisa que sí inicia en 1 hora
+      // Caso confirmado: 3/3 en DD -> avisa que sí inicia en 2 horas
       const storeOk = new AttendanceDispatchStore(join(tempDir, "dispatches-ok.json"));
       await runAttendanceJob({
         targetDateIso: "2026-12-17",
@@ -772,8 +772,8 @@ describe("Criterios de aceptación del job: saltos, envío, idempotencia, cambio
             groupJid: "dd@g.us",
             messageType: "event",
             hoursBeforeStart: 8,
-            hoursBeforeFollowup: 3,
-            hoursBeforeCancel: 1,
+            hoursBeforeFollowup: 5,
+            hoursBeforeCancel: 2,
             minConfirmedPlayers: 3,
           },
         ],
@@ -795,7 +795,7 @@ describe("Criterios de aceptación del job: saltos, envío, idempotencia, cambio
       assert.equal(messagesSent.length, 3);
       assert.equal(
         messagesSent[2].text,
-        "✅ Si tenemos gente, dentro de 1 hora vamos a iniciar, estemos listos.",
+        "✅ Si tenemos gente, dentro de 2 horas vamos a iniciar, estemos listos.",
       );
       assert.equal(okEntry.cancelOutcome, "CONFIRMED");
     } finally {
