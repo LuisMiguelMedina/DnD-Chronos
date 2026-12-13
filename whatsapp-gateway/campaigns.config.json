@@ -28,6 +28,29 @@
     "enabled": true
   },
   {
+    "id": "bttf2-test",
+    "titlePattern": "BTTF2",
+    "eventIds": ["evt_1794258339423_ofli"],
+    "groupJid": "120363431644729615@g.us",
+    "sendTime": "12:00",
+    "hoursBeforeStart": 8,
+    "hoursBeforeFollowup": 3,
+    "hoursBeforeCancel": 1,
+    "minConfirmedPlayers": 3,
+    "followupTime": "19:00",
+    "timezone": "America/Mexico_City",
+    "messageType": "event",
+    "eventNameTemplate": "{titulo}",
+    "eventDescriptionTemplate": "Sesión programada a las {hora}. Confirma tu asistencia en el evento.",
+    "durationMinutes": 180,
+    "extraGuestsAllowed": false,
+    "questionTemplate": "Hoy hay sesión de {titulo} a las {hora}. ¿Vas?",
+    "options": ["Si", "Que no we"],
+    "selectableCount": 1,
+    "dmSessionPreemptFollowup": true,
+    "enabled": true
+  },
+  {
     "id": "neo-frontier",
     "titlePattern": "Neo Frontier",
     "eventIds": [
