@@ -278,6 +278,68 @@ export function extractImageTarget(msg: proto.IWebMessageInfo): ImageTarget | nu
   return null;
 }
 
+/** Palabras que no deben usarse como alias de mención por nombre (evita "Una" → contacto «Una Persona»). */
+const MENTION_NAME_STOPWORDS = new Set([
+  "una",
+  "uno",
+  "dos",
+  "tres",
+  "cuatro",
+  "cinco",
+  "seis",
+  "siete",
+  "ocho",
+  "nueve",
+  "diez",
+  "las",
+  "los",
+  "les",
+  "del",
+  "con",
+  "por",
+  "para",
+  "que",
+  "son",
+  "era",
+  "fue",
+  "hay",
+  "vez",
+  "ese",
+  "esa",
+  "eso",
+  "otro",
+  "otra",
+  "todo",
+  "toda",
+  "como",
+  "pero",
+  "mas",
+  "más",
+  "sin",
+  "sus",
+  "the",
+  "and",
+  "for",
+]);
+
+export function isSafeMentionNameAlias(alias: string): boolean {
+  const clean = alias.trim().toLowerCase();
+  if (clean.length < 3) return false;
+  return !MENTION_NAME_STOPWORDS.has(clean);
+}
+
+/** Quita alias guardados que disparan menciones espurias. Devuelve true si hubo cambios. */
+export function sanitizeMentionNameAliasMap(map: Map<string, string>): boolean {
+  let changed = false;
+  for (const key of [...map.keys()]) {
+    if (!isSafeMentionNameAlias(key)) {
+      map.delete(key);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -300,7 +362,10 @@ export function applyWhatsAppMentions(
 
   const entries = Array.from(nameToJid.entries())
     .map(([name, jid]) => ({ name: name.trim(), jid: jid.trim() }))
-    .filter((e) => e.name.length >= 3 && e.jid.includes("@"))
+    .filter(
+      (e) =>
+        e.name.length >= 3 && e.jid.includes("@") && isSafeMentionNameAlias(e.name),
+    )
     .sort((a, b) => b.name.length - a.name.length);
 
   if (entries.length === 0) {

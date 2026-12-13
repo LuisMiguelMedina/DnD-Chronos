@@ -4,6 +4,7 @@ import {
   allowChat,
   allowGroupChat,
   applyWhatsAppMentions,
+  isSafeMentionNameAlias,
   extractQuotedText,
   extractRolePrompt,
   formatForWhatsApp,
@@ -175,6 +176,23 @@ describe("parseMode", () => {
       mode: "detallado",
       query: "quien es X",
     });
+  });
+
+  it("isSafeMentionNameAlias rechaza artículos españoles como alias (Una Persona)", () => {
+    assert.equal(isSafeMentionNameAlias("una"), false);
+    assert.equal(isSafeMentionNameAlias("Una"), false);
+    assert.equal(isSafeMentionNameAlias("maruco"), true);
+    assert.equal(isSafeMentionNameAlias("una persona"), true);
+  });
+
+  it("applyWhatsAppMentions no menciona a «Una Persona» cuando el texto dice «Una hora»", () => {
+    const dir = new Map<string, string>([
+      ["una", "99295365750953@lid"],
+      ["una persona", "99295365750953@lid"],
+    ]);
+    const res = applyWhatsAppMentions("Dentro de una hora iniciamos la sesión.", dir);
+    assert.equal(res.text, "Dentro de una hora iniciamos la sesión.");
+    assert.deepEqual(res.mentions, []);
   });
 
   it("applyWhatsAppMentions convierte nombres/apodos en @menciones reales de WhatsApp", () => {

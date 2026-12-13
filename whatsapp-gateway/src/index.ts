@@ -40,6 +40,8 @@ import { getLocalDateAndTime } from "./attendance-recurrence.js";
 import {
   allowChat,
   applyWhatsAppMentions,
+  isSafeMentionNameAlias,
+  sanitizeMentionNameAliasMap,
   extractConversationalPrompt,
   formatForWhatsApp,
   extractImageTarget,
@@ -150,8 +152,10 @@ function loadGroupMemberDirectory(): void {
       for (const [alias, targetJid] of Object.entries(entries || {})) {
         if (alias && targetJid) m.set(alias, targetJid);
       }
+      sanitizeMentionNameAliasMap(m);
       if (m.size > 0) groupMemberJidsByGroup.set(gJid, m);
     }
+    saveGroupMemberDirectory();
   } catch {}
 }
 
@@ -644,7 +648,8 @@ async function processMessage(sock: WASocket, msg: proto.IWebMessageInfo) {
     }
     const addAlias = (alias: string) => {
       const clean = alias.trim().toLowerCase();
-      if (clean.length >= 3 && dir!.get(clean) !== participantJid) {
+      if (!isSafeMentionNameAlias(clean)) return;
+      if (dir!.get(clean) !== participantJid) {
         dir!.set(clean, participantJid);
         changedDir = true;
       }
@@ -1074,7 +1079,7 @@ async function start() {
                 if (known) {
                   dir.set(known.toLowerCase(), targetJid);
                   const first = known.split(/\s+/)[0]?.toLowerCase() || "";
-                  if (first.length >= 3) dir.set(first, targetJid);
+                  if (isSafeMentionNameAlias(first)) dir.set(first, targetJid);
                   if (known.toLowerCase() === "luis") dir.set("luismi", targetJid);
                   if (known.toLowerCase().includes("mauricio")) dir.set("maruco", targetJid);
                 }
